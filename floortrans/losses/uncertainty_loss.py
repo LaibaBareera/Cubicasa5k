@@ -5,21 +5,25 @@ import pandas as pd
 
 
 class UncertaintyLoss(Module):
-    def __init__(self, input_slice=[21, 13, 17],
-                 target_slice=[21, 1, 1], sub=0,
-                 cuda=True, mask=False):
+    """Loss for heatmap + room (wall) segmentation only; icon channels are split but not used."""
+    def __init__(self, input_slice=[21, 12, 11],
+                 target_slice=[21, 1], sub=0,  # 22 channels: heatmaps + room (no icon)
+                 cuda=True, mask=False, room_class_weights=None):
         super(UncertaintyLoss, self).__init__()
+        # input_slice must sum to model output channels (44); we use only [0]=heatmaps, [1]=rooms
         self.input_slice = input_slice
         self.target_slice = target_slice
         self.loss = None
         self.loss_rooms = None
-        self.loss_icons = None
         self.loss_heatmap = None
         self.mask = mask
         self.sub = sub
         self.cuda = cuda
-        self.log_vars = Parameter(torch.tensor([0, 0], requires_grad=True, dtype=torch.float32).cuda())
-        self.log_vars_mse = Parameter(torch.zeros(input_slice[0], requires_grad=True, dtype=torch.float32).cuda())
+        # Optional: weight CE by class to improve rare room classes (e.g. Bath, Garage)
+        self.room_class_weights = room_class_weights  # tensor of shape (n_room_classes,) or None
+        # (2,) for backward compatibility with saved checkpoints; only [0] is used (room)
+        self.log_vars = Parameter(torch.tensor([0.0, 0.0], requires_grad=True, dtype=torch.float32))
+        self.log_vars_mse = Parameter(torch.zeros(input_slice[0], requires_grad=True, dtype=torch.float32))
 
     def forward(self, input, target):
         n, c, h, w = input.size()
@@ -30,28 +34,24 @@ class UncertaintyLoss(Module):
             target = target.squeeze(1)
 
         pred_arr = torch.split(input, self.input_slice, 1)
-        heatmap_pred, rooms_pred, icons_pred = pred_arr
+        heatmap_pred, rooms_pred, _ = pred_arr  # icon pred unused
 
         target_arr = torch.split(target, self.target_slice, 1)
-        heatmap_target, rooms_target, icons_target = target_arr
+        heatmap_target, rooms_target = target_arr
 
         # removing empty dimension if batch size is 1
         rooms_target = torch.squeeze(rooms_target, 1)
-        icons_target = torch.squeeze(icons_target, 1)
 
-        # Segmentation labels to correct type
-        if self.cuda:
-            rooms_target = rooms_target.type(torch.cuda.LongTensor) - self.sub
-            icons_target = icons_target.type(torch.cuda.LongTensor) - self.sub
-        else:
-            rooms_target = rooms_target.type(torch.LongTensor) - self.sub
-            icons_target = icons_target.type(torch.LongTensor) - self.sub
+        # Segmentation labels to correct type (keep on same device as target)
+        rooms_target = rooms_target.long().contiguous() - self.sub
 
-        self.loss_rooms_var = cross_entropy(input=rooms_pred*torch.exp(-self.log_vars[0]), target=rooms_target)
-        self.loss_icons_var = cross_entropy(input=icons_pred*torch.exp(-self.log_vars[1]), target=icons_target)
-
-        self.loss_rooms = cross_entropy(input=rooms_pred, target=rooms_target)
-        self.loss_icons = cross_entropy(input=icons_pred, target=icons_target)
+        weight = self.room_class_weights
+        if weight is not None:
+            weight = weight.to(rooms_pred.device)
+        self.loss_rooms_var = cross_entropy(
+            input=rooms_pred * torch.exp(-self.log_vars[0]), target=rooms_target, weight=weight
+        )  # log_vars[0] = room uncertainty
+        self.loss_rooms = cross_entropy(input=rooms_pred, target=rooms_target, weight=weight)
 
         if self.mask:
             heatmap_mask = rooms_pred
@@ -60,9 +60,9 @@ class UncertaintyLoss(Module):
             self.loss_heatmap_var = self.homosced_heatmap_mse_loss(heatmap_pred, heatmap_target, self.log_vars_mse)
             self.loss_heatmap = mse_loss(input=heatmap_pred, target=heatmap_target)
 
-        self.loss = self.loss_rooms + self.loss_icons + self.loss_heatmap
+        self.loss = self.loss_rooms + self.loss_heatmap
         # self.loss = self.loss_heatmap
-        self.loss_var = self.loss_rooms_var + self.loss_icons_var + self.loss_heatmap_var
+        self.loss_var = self.loss_rooms_var + self.loss_heatmap_var
         # self.loss_var = self.loss_heatmap_var
 
         return self.loss_var
@@ -91,35 +91,31 @@ class UncertaintyLoss(Module):
         return w_mse_loss_total
 
     def get_loss(self):
-        d = {'total loss': [self.loss.data],
-             'room loss': [self.loss_rooms.data],
-             'icon loss': [self.loss_icons.data],
-             'heatmap loss': [self.loss_heatmap.data],
-             'total loss with variance': [self.loss_var.data],
-             'room loss with variance': [self.loss_rooms_var.data],
-             'icon loss with variance': [self.loss_icons_var.data],
-             'heatmap loss with variance': [self.loss_heatmap_var.data]}
+        d = {'total loss': [self.loss.data.item()],
+             'room loss': [self.loss_rooms.data.item()],
+             'heatmap loss': [self.loss_heatmap.data.item()],
+             'total loss with variance': [self.loss_var.data.item()],
+             'room loss with variance': [self.loss_rooms_var.data.item()],
+             'heatmap loss with variance': [self.loss_heatmap_var.data.item()]}
         return pd.DataFrame(data=d)
 
     def get_var(self):
         variance = torch.exp(self.log_vars.data)
         mse_variance = torch.exp(self.log_vars_mse.data)
-        d = {'room variance': [variance[0]],
-             'icon variance': [variance[1]]}
+        d = {'room variance': [variance[0].item()]}
         for i, m in enumerate(mse_variance):
             key = 'heatmap ' + str(i)
-            d[key] = [m]
+            d[key] = [m.item()]
 
         return pd.DataFrame(data=d)
     
     def get_s(self):
         s = self.log_vars.data
         mse_s = self.log_vars_mse.data
-        d = {'room s': [s[0]],
-             'icon s': [s[1]]}
+        d = {'room s': [s[0].item()]}
         for i, m in enumerate(mse_s):
             key = 'heatmap s' + str(i)
-            d[key] = [m]
+            d[key] = [m.item()]
 
         return pd.DataFrame(data=d)
 

@@ -348,9 +348,15 @@ def merge_rectangles(rectangles, room_types):
     return room_polygons, new_room_types
 
 def get_polygons(predictions, threshold, all_opening_types):
-    heatmaps, room_seg, icon_seg = predictions
-    height = icon_seg.shape[1]
-    width = icon_seg.shape[2]
+    if len(predictions) == 3:
+        heatmaps, room_seg, icon_seg = predictions
+    else:
+        heatmaps, room_seg = predictions
+        # Dummy icon segmentation (no icon prediction) for wall-only pipeline
+        height, width = room_seg.shape[1], room_seg.shape[2]
+        icon_seg = np.zeros((11, height, width), dtype=np.float32)
+    height = room_seg.shape[1]
+    width = room_seg.shape[2]
 
     point_orientations = [[(2, ), (3, ), (0, ), (1, )],
                           [(0, 3), (0, 1), (1, 2), (2, 3)],
@@ -366,10 +372,7 @@ def get_polygons(predictions, threshold, all_opening_types):
     wall_layers = [2, 8]
     walls, wall_types, wall_points, wall_lines, wall_point_orientation_lines_map = get_wall_polygon(wall_heatmaps, room_seg, threshold, wall_layers, point_orientations, orientation_ranges)
 
-    icons = np.empty([0, 4, 2], int)
-    icons, icon_types = get_icon_polygon(heatmaps, icon_seg, threshold, point_orientations, orientation_ranges)
-
-    openings, opening_types = get_opening_polygon(heatmaps, walls, icon_seg, wall_points, wall_lines, wall_point_orientation_lines_map, threshold, point_orientations, orientation_ranges, all_opening_types)
+    openings, opening_types = get_opening_polygon(heatmaps, walls, wall_points, wall_lines, wall_point_orientation_lines_map, threshold, point_orientations, orientation_ranges, all_opening_types, icons_seg=icon_seg)
 
     # junction_points shape n, 2, coordinate order x, y
     junction_points = get_junction_points(wall_points, wall_lines)
@@ -391,8 +394,8 @@ def get_polygons(predictions, threshold, all_opening_types):
 
     room_polygons, room_types = merge_rectangles(grid_polygons_new, room_types)
 
-    polygons = np.concatenate([walls, icons, openings])
-    types = wall_types + icon_types + opening_types
+    polygons = np.concatenate([walls, openings])
+    types = wall_types + opening_types
 
     classes = {'door': [2], 'window': [1]}
 
@@ -428,9 +431,11 @@ def get_junction_points(wall_points, wall_lines):
     return junction_points
 
 
-def get_opening_polygon(heatmaps, wall_polygons, icons_seg, wall_points, wall_lines, wall_point_orientation_lines_map, threshold, point_orientations, orientation_ranges, all_opening_types, max_num_points=100, gap=10):
+def get_opening_polygon(heatmaps, wall_polygons, wall_points, wall_lines, wall_point_orientation_lines_map, threshold, point_orientations, orientation_ranges, all_opening_types, max_num_points=100, gap=10, icons_seg=None):
     height, width = heatmaps.shape[1], heatmaps.shape[2]
     size = height, width
+    if icons_seg is None:
+        icons_seg = np.zeros((11, height, width), dtype=np.float32)
     wall_mask = draw_line_mask(wall_points, wall_lines, height, width)
     # Layer order switch. Must be done to make calc_point_info work.
     door_points = []
@@ -444,11 +449,7 @@ def get_opening_polygon(heatmaps, wall_polygons, icons_seg, wall_points, wall_li
     point_info = calc_point_info(door_points, gap, point_orientations, orientation_ranges, height, width, True)
     door_lines, door_point_orientation_lines_map, door_point_neighbors = point_info
     
-    label_votes_map = np.zeros(icons_seg.shape)
     label_map = np.zeros((30, height, width))
-    for segment_index, segmentation_img in enumerate(icons_seg):
-        label_votes_map[segment_index] = segmentation_img
-        label_map[segment_index] = segmentation_img
 
     door_types = []
     num_door_types = 2
@@ -547,7 +548,7 @@ def get_opening_types(opening_polygons, icons_seg, all_opening_classes):
         y_2 = max(pol[:, 1])
         x_1 = min(pol[:, 0])
         x_2 = max(pol[:, 0])
-        
+
         opening_evidence_sums = icons_seg[all_opening_classes, y_1:y_2+1, x_1:x_2+1].sum(axis=(1, 2))
         opening_class = np.argmax(opening_evidence_sums)
         # if opening_class in all_opening_types:
@@ -557,46 +558,6 @@ def get_opening_types(opening_polygons, icons_seg, all_opening_classes):
                               'prob': np.max(opening_evidence_sums) / opening_area})
 
     return opening_types
-
-def get_icon_polygon(heatmaps, icons_seg, threshold, point_orientations, orientation_ranges, max_num_points=100):
-    _, height, width = icons_seg.shape
-
-    icon_points = []
-    # Layer order switch. Must be done to make calc_point_info work.
-    for index, i in enumerate([3, 2, 0, 1]):
-        info = [1, index]
-        point = extract_local_max(heatmaps[i+17], max_num_points, info, threshold,
-                                  close_point_suppression=True)
-        icon_points += point
-
-    gap = 10
-    icons = find_icons(icon_points, gap, point_orientations, orientation_ranges, height, width, False)
-    icons_good = drop_big_icons(icons, icon_points)
-    icon_types_good = []
-    icon_polygons = np.empty((0, 4, 2), dtype=int)
-    for icon_index, icon in enumerate(icons_good):
-        icon_evidence_sums = []
-        point_1 = icon_points[icon[0]]
-        point_2 = icon_points[icon[1]]
-        point_3 = icon_points[icon[2]]
-        point_4 = icon_points[icon[3]]
-        
-        x1 = int((point_1[0] + point_3[0]) / 2)
-        x2 = int((point_2[0] + point_4[0]) / 2)
-        y1 = int((point_1[1] + point_2[1]) / 2)
-        y2 = int((point_3[1] + point_4[1]) / 2)
-
-        icon_area = get_icon_area(icon, icon_points)
-        icon_evidence_sums = icons_seg[:, y1:y2+1, x1:x2+1].sum(axis=(1, 2))
-        icon_class = np.argmax(icon_evidence_sums)
-        icon_polygon = np.array([[[x1, y1], [x2, y1], [x2, y2], [x1, y2]]])
-        if icon_class != 0:
-            icon_types_good.append({'type': 'icon',
-                                    'class': icon_class,
-                                    'prob': np.max(icon_evidence_sums) / icon_area})
-            icon_polygons = np.append(icon_polygons, icon_polygon, axis=0)
-
-    return icon_polygons, icon_types_good
 
 
 def get_connected_walls(walls):
@@ -775,46 +736,6 @@ def get_wall_seg(wall_polygons, size):
     return res
 
 
-def drop_big_icons(icons, icon_points):
-    remaining_icons = icons
-    bad_icons = []
-    remaining_icons = []
-    for icon1, icon2 in combinations(icons, 2):
-        if icon1 not in bad_icons and icon2 not in bad_icons:
-            if icons_same_corner(icon1, icon2):
-                area1 = get_icon_area(icon1, icon_points)
-                area2 = get_icon_area(icon2, icon_points)
-                if area1 <= area2:
-                    good_icon = icon1
-                    bad_icons.append(icon2)
-                else:
-                    good_icon = icon2
-                    bad_icons.append(icon1)
-
-                if good_icon not in remaining_icons:
-                    remaining_icons.append(good_icon)
-        else:
-            if icon1 not in remaining_icons and icon1 not in bad_icons:
-                remaining_icons.append(icon1)
-            if icon2 not in remaining_icons and icon2 not in bad_icons:
-                remaining_icons.append(icon2)
-
-    res = []
-    for icon in remaining_icons:
-        if icon not in bad_icons:
-            res.append(icon)
-
-    return res
-
-
-def icons_same_corner(icon1, icon2):
-    for i in range(4):
-        if icon1[i] == icon2[i]:
-            return True
-
-    return False
-
-
 def drop_long_walls(walls, wall_points):
     bad_walls = []
     remaining_walls = []
@@ -906,7 +827,8 @@ def extract_wall_polygon(wall, wall_points, segmentation, seg_class):
         # widths = reject_outliers(widths)
         # if len(widths) == 0:
             # return None
-        wall_width = stats.mode(widths).mode[0]
+        m = stats.mode(widths, keepdims=True)
+        wall_width = int(m.mode[0])
         if wall_width > y2 - y1:
             wall_width = y2 - y1
         w_delta = int(wall_width / 2.0)
@@ -962,7 +884,8 @@ def extract_wall_polygon(wall, wall_points, segmentation, seg_class):
         # widths = reject_outliers(widths)
         # if len(widths) == 0:
             # return None
-        wall_width = stats.mode(widths).mode[0]
+        m = stats.mode(widths, keepdims=True)
+        wall_width = int(m.mode[0])
         if wall_width > x2 - x1:
             wall_width = x2 - x1
         w_delta = int(wall_width / 2.0)
@@ -1004,55 +927,32 @@ def get_wall_length(wall, wall_points):
     return np.sqrt((x1-x2)**2+(y1-y2)**2)
 
 
-def get_icon_area(icon, icon_points):
-    point_1 = icon_points[icon[0]]
-    point_2 = icon_points[icon[1]]
-    point_3 = icon_points[icon[2]]
-    point_4 = icon_points[icon[3]]
-    
-    x_1 = int((point_1[0] + point_3[0]) / 2)
-    x_2 = int((point_2[0] + point_4[0]) / 2)
-    y_1 = int((point_1[1] + point_2[1]) / 2)
-    y_2 = int((point_3[1] + point_4[1]) / 2)
-
-    icon_area = (x_2 - x_1) * (y_2 - y_1)
-
-    return icon_area
-
-
 def split_validation(tensor, shape, split):
     height = shape[0]
     width = shape[1]
-    heatmaps, rooms, icons = torch.split(tensor, [split[0], 1, 1], 1)
+    heatmaps, rooms = torch.split(tensor, [split[0], 1, 1], 1)
 
     heatmaps = F.interpolate(heatmaps, size=shape, mode='bilinear', align_corners=False).squeeze().data.numpy()
-    icons = F.interpolate(icons, size=shape, mode='nearest').squeeze().data.numpy()
     rooms = F.interpolate(rooms, size=shape, mode='nearest').squeeze().data.numpy()
 
     rooms_new = np.empty([split[1], height, width], float)
-    icons_new = np.empty([split[2], height, width], float)
-
-    for i, e in enumerate(icons_new):
-        icons_new[i] = np.isin(icons, [float(i)]).astype(float)
 
     for i, e in enumerate(rooms_new):
         rooms_new[i] = np.isin(rooms, [float(i)]).astype(float)
 
-    return heatmaps, rooms_new, icons_new
+    return heatmaps, rooms_new
 
 
 def split_prediction(tensor, shape, split):
     tensor = F.interpolate(tensor, size=shape, mode='bilinear', align_corners=False).squeeze()
-    heatmaps, rooms, icons = torch.split(tensor, split, 0)
+    heatmaps, rooms, _ = torch.split(tensor, split, 0)
 
-    icons = F.softmax(icons, 0)
     rooms = F.softmax(rooms, 0)
 
     heatmaps = heatmaps.data.numpy()
-    icons = icons.data.numpy()
     rooms = rooms.data.numpy()
 
-    return heatmaps, rooms, icons
+    return heatmaps, rooms
 
 
 def extract_local_max(mask_img, num_points, info, heatmap_value_threshold=0.5,
@@ -1313,121 +1213,6 @@ def find_conflict_rectangle_pairs(points, rectangles, gap):
         continue
 
     return conflict_rectangle_pairs
-
-
-def find_icons(points, gap, point_orientations, orientation_ranges,
-               height, width, min_distance_only=False,
-               max_lengths=(10000, 10000)):
-    point_orientation_neighbors_map = []
-
-    for point_index, point in enumerate(points):
-        point_type = point[2]
-        orientations = point_orientations[point_type][point[3]]
-        orientation_neighbors = {}
-        for orientation in orientations:
-            orientation_neighbors[orientation] = []
-            continue
-        point_orientation_neighbors_map.append(orientation_neighbors)
-        continue
-
-    for point_index, point in enumerate(points):
-        point_type = point[2]
-        orientations = point_orientations[point_type][point[3]]
-        for orientation in orientations:
-            opposite_orientation = (orientation + 2) % 4
-            ranges = copy.deepcopy(orientation_ranges[orientation])
-            line_dim = -1
-            if orientation == 0 or orientation == 2:
-                line_dim = 1
-            else:
-                line_dim = 0
-                pass
-            deltas = [0, 0]
-
-            if line_dim == 1:
-                deltas[0] = gap
-            else:
-                deltas[1] = gap
-                pass
-
-            for c in range(2):
-                ranges[c] = min(ranges[c], point[c] - deltas[c])
-                ranges[c + 2] = max(ranges[c + 2], point[c] + deltas[c])
-                continue
-
-            neighbor_points = []
-            min_distance = max(width, height)
-            min_distance_neighbor_point = -1
-
-            for neighbor_point_index, neighbor_point in enumerate(points):
-                if neighbor_point_index <= point_index:
-                    continue
-                neighbor_orientations = point_orientations[neighbor_point[2]
-                                                         ][neighbor_point[3]]
-                if opposite_orientation not in neighbor_orientations:
-                    continue
-
-                in_range = True
-                for c in range(2):
-                    if neighbor_point[c] < ranges[c] or neighbor_point[c] > ranges[c + 2]:
-                        in_range = False
-                        break
-                    continue
-
-                if not in_range or abs(neighbor_point[line_dim] - point[line_dim]) < max(abs(neighbor_point[1 - line_dim] - point[1 - line_dim]), gap):
-                    continue
-
-                distance = abs(neighbor_point[line_dim] - point[line_dim])
-                if distance > max_lengths[line_dim]:
-                    continue
-
-                if min_distance_only:
-                    if distance < min_distance:
-                        min_distance = distance
-                        min_distance_neighbor_point = neighbor_point_index
-                        pass
-                    pass
-                else:
-                    neighbor_points.append(neighbor_point_index)
-                    pass
-                continue
-
-            if min_distance_only and min_distance_neighbor_point >= 0:
-                neighbor_points.append(min_distance_neighbor_point)
-                pass
-
-            for neighbor_point_index in neighbor_points:
-                point_orientation_neighbors_map[point_index][orientation].append(
-                    neighbor_point_index)
-                point_orientation_neighbors_map[neighbor_point_index][opposite_orientation].append(
-                    point_index)
-                continue
-            continue
-        continue
-
-    icons = []
-    ordered_orientations = (1, 2, 3, 0)
-    for point_index_1, orientation_neighbors in enumerate(point_orientation_neighbors_map):
-        if ordered_orientations[0] not in orientation_neighbors or ((ordered_orientations[3] + 2) % 4) not in orientation_neighbors:
-            continue
-        point_indices_4 = orientation_neighbors[(ordered_orientations[3] + 2) % 4]
-        for point_index_2 in orientation_neighbors[ordered_orientations[0]]:
-            if ordered_orientations[1] not in point_orientation_neighbors_map[point_index_2]:
-                continue
-            for point_index_3 in point_orientation_neighbors_map[point_index_2][ordered_orientations[1]]:
-                if ordered_orientations[2] not in point_orientation_neighbors_map[point_index_3]:
-                    continue
-                for point_index_4 in point_orientation_neighbors_map[point_index_3][ordered_orientations[2]]:
-                    if point_index_4 in point_indices_4:
-                        icons.append((point_index_1, point_index_2, point_index_4, point_index_3, (
-                            points[point_index_1][4] + points[point_index_2][4] + points[point_index_3][4] + points[point_index_4][4]) / 4))
-                        pass
-                    continue
-                continue
-            continue
-        continue
-
-    return icons
 
 
 def calc_line_dim(points, line):

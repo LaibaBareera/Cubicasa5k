@@ -229,11 +229,6 @@ class RotateNTurns(object):
             t_sorted[:, 16] = t[:, 14]
             t_sorted[:, 14] = t[:, 15]
             t_sorted[:, 13] = t[:, 16]
-            # Icon corners
-            t_sorted[:, 18] = t[:, 17]
-            t_sorted[:, 20] = t[:, 18]
-            t_sorted[:, 17] = t[:, 19]
-            t_sorted[:, 19] = t[:, 20]
         # One turn counter clock wise
         elif n == -1:
             # I junctions
@@ -256,11 +251,6 @@ class RotateNTurns(object):
             t_sorted[:, 15] = t[:, 14]
             t_sorted[:, 13] = t[:, 15]
             t_sorted[:, 14] = t[:, 16]
-            # Icon corners
-            t_sorted[:, 19] = t[:, 17]
-            t_sorted[:, 17] = t[:, 18]
-            t_sorted[:, 20] = t[:, 19]
-            t_sorted[:, 18] = t[:, 20]
         # Two turns clock wise
         elif n == 2:
             t_sorted = t.clone().detach()
@@ -284,11 +274,6 @@ class RotateNTurns(object):
             t_sorted[:, 13] = t[:, 14]
             t_sorted[:, 16] = t[:, 15]
             t_sorted[:, 15] = t[:, 16]
-            # Icon corners
-            t_sorted[:, 20] = t[:, 17]
-            t_sorted[:, 19] = t[:, 18]
-            t_sorted[:, 18] = t[:, 19]
-            t_sorted[:, 17] = t[:, 20]
         elif n == 0:
             return t_sorted
 
@@ -340,10 +325,8 @@ class RandomCropToSizeTorch(object):
 
         new_rooms = torch.full((self.input_slice[1], new_h, new_w), self.fill[0])
         new_rooms[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[self.input_slice[0]]
-        new_icons = torch.full((self.input_slice[2], new_h, new_w), self.fill[1])
-        new_icons[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[self.input_slice[0]+self.input_slice[1]]
 
-        label = torch.cat((new_heatmaps, new_rooms, new_icons), 0)
+        label = torch.cat((new_heatmaps, new_rooms), 0)
         image = new_image
 
         removed_up = random.randint(0, new_h - self.width)
@@ -383,10 +366,7 @@ class RandomCropToSizeTorch(object):
 
         new_rooms = torch.full((1, new_h, new_w), self.fill[0])
         new_rooms[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[0]
-        new_icons = torch.full((1, new_h, new_w), self.fill[1])
-        new_icons[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[1]
-
-        label = torch.cat((new_rooms, new_icons), 0)
+        label = new_rooms
         image = new_image
 
         removed_up = random.randint(0, new_h - self.width)
@@ -441,10 +421,8 @@ class RandomCropToSizeTorch(object):
 
         new_rooms = torch.full((1, new_h, new_w), self.fill[0])
         new_rooms[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[0]
-        new_icons = torch.full((1, new_h, new_w), self.fill[1])
-        new_icons[:, pad_h:img_h+pad_h, pad_w:img_w+pad_w] = label[1]
 
-        label = torch.cat((new_rooms, new_icons), 0)
+        label = new_rooms
         image = new_image
 
         removed_up = random.randint(0, new_h - self.width)
@@ -573,8 +551,7 @@ class ResizePaddedTorch(object):
             # labels 0: Nearest-neighbor interpolation
             heatmaps, _, _, _ = self.resize_padded(label[:21], self.size, mode='bilinear', aling_corners=False)
             rooms_padded, _, _, _ = self.resize_padded(label[[21]], self.size, mode='nearest', fill_cval=self.fill[0])
-            icons_padded, _, _, _ = self.resize_padded(label[[22]], self.size, mode='nearest', fill_cval=self.fill[1],)
-            label = torch.cat((heatmaps, rooms_padded, icons_padded), dim=0)
+            label = torch.cat((heatmaps, rooms_padded), dim=0)
 
         return {'image': image, 'label': label}
 
@@ -583,8 +560,8 @@ class ResizePaddedTorch(object):
         heatmap_points = sample['heatmap_points']
 
         rooms_padded, _, _, _ = self.resize_padded(label[[0]], self.size, mode='nearest', fill_cval=self.fill[0])
-        icons_padded, ratio, y_pad, x_pad = self.resize_padded(label[[1]], self.size, mode='nearest', fill_cval=self.fill[1])
-        label = torch.cat((rooms_padded, icons_padded), dim=0)
+        _, ratio, y_pad, x_pad = self.resize_padded(label[[1]], self.size, mode='nearest', fill_cval=self.fill[1])
+        label = rooms_padded
 
         new_heatmap_points = dict()
         for junction_type, points in heatmap_points.items():
@@ -606,8 +583,8 @@ class ResizePaddedTorch(object):
         scale = sample['scale']
 
         rooms_padded, _, _, _ = self.resize_padded(label[[0]], self.size, mode='nearest', fill_cval=self.fill[0])
-        icons_padded, ratio, y_pad, x_pad = self.resize_padded(label[[1]], self.size, mode='nearest', fill_cval=self.fill[1])
-        label = torch.cat((rooms_padded, icons_padded), dim=0)
+        _, ratio, y_pad, x_pad = self.resize_padded(label[[1]], self.size, mode='nearest', fill_cval=self.fill[1])
+        label = rooms_padded
 
         new_heatmap_points = dict()
         for junction_type, points in heatmap_points.items():

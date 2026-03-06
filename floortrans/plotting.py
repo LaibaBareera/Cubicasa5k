@@ -6,6 +6,17 @@ import torch
 from skimage import draw
 from shapely.geometry import Polygon, Point
 
+import matplotlib as mpl
+
+
+def register_cmap_compat(cmap):
+    # Matplotlib >= 3.8/3.9+
+    if hasattr(mpl, "colormaps"):
+        mpl.colormaps.register(cmap, force=True)
+    # Older Matplotlib
+    else:
+        cm.register_cmap(cmap=cmap)
+
 
 def discrete_cmap_furukawa():
     """create a colormap with N (N<15) discrete colors and register it"""
@@ -14,14 +25,8 @@ def discrete_cmap_furukawa():
              '#fccde5', '#80b1d3', '#d9d9d9', '#fb8072', '#577a4d',
              'white', '#000000', '#e31a1c']
     cmap3 = colors.ListedColormap(cpool, 'rooms_furukawa')
-    cm.register_cmap(cmap=cmap3)
+    register_cmap_compat(cmap=cmap3)
 
-    cpool = ['#ede676', '#8dd3c7', '#b15928', '#fdb462', '#ffff99',
-             '#fccde5', '#80b1d3', '#d9d9d9', '#fb8072', '#696969',
-             '#577a4d', '#e31a1c', '#42ef59', '#8c595a', '#3131e5',
-             '#48e0e6', 'white']
-    cmap3 = colors.ListedColormap(cpool, 'icons_furukawa')
-    cm.register_cmap(cmap=cmap3)
 
 
 def drawJunction(h, point, point_type, width, height):
@@ -544,10 +549,6 @@ def plot_pre_rec_4(instances, classes):
              'Dining', 'Storage', 'Garage',
              'Undefined Room', 'Sauna', 'Fire Place',
              'Bathtub', 'Chimney']
-    icons = ['Bath',  'Closet',
-             'Electrical Appliance', 'Toilet',
-             'Shower', 'Sink', 'Sauna', 'Fire Place',
-             'Bathtub', 'Chimney']
 
     def make_sub_plot(classes_to_plot):
         plt.ylim([0.0, 1.0])
@@ -577,8 +578,6 @@ def plot_pre_rec_4(instances, classes):
     plt.title("Rooms")
     make_sub_plot(rooms)
     plt.subplot(2, 2, 4)
-    plt.title("Icons")
-    make_sub_plot(icons)
 
 
 def discrete_cmap():
@@ -588,13 +587,7 @@ def discrete_cmap():
              '#fccde5', '#80b1d3', '#808080', '#fb8072', '#696969',
              '#577a4d', '#ffffb3']
     cmap3 = colors.ListedColormap(cpool, 'rooms')
-    cm.register_cmap(cmap=cmap3)
-
-    cpool = ['#DCDCDC', '#8dd3c7', '#b15928', '#fdb462', '#ffff99',
-             '#fccde5', '#80b1d3', '#808080', '#fb8072', '#696969',
-             '#577a4d']
-    cmap3 = colors.ListedColormap(cpool, 'icons')
-    cm.register_cmap(cmap=cmap3)
+    register_cmap_compat(cmap=cmap3)
 
     """create a colormap with N (N<15) discrete colors and register it"""
     # define individual colors as hex values
@@ -602,20 +595,19 @@ def discrete_cmap():
              '#fccde5', '#80b1d3', '#808080', '#fb8072', '#696969',
              '#577a4d', '#ffffb3', 'd3d5d7']
     cmap3 = colors.ListedColormap(cpool, 'rooms_furu')
-    cm.register_cmap(cmap=cmap3)
+    register_cmap_compat(cmap=cmap3)
 
     cpool = ['#DCDCDC', '#8dd3c7', '#b15928', '#fdb462', '#ffff99',
              '#fccde5', '#80b1d3', '#808080', '#fb8072', '#696969',
              '#577a4d']
     cmap3 = colors.ListedColormap(cpool, 'rooms_furu')
-    cm.register_cmap(cmap=cmap3)
+    register_cmap_compat(cmap=cmap3)
 
 
-def segmentation_plot(rooms_pred, icons_pred, rooms_label, icons_label):
+def segmentation_plot(rooms_pred, rooms_label):
+    """Plot room (wall) segmentation."""
     room_classes = ["Background", "Outdoor", "Wall", "Kitchen", "Living Room",
                     "Bed Room", "Bath", "Entry", "Railing", "Storage", "Garage", "Undefined"]
-    icon_classes = ["No Icon", "Window", "Door", "Closet", "Electrical Applience",
-                    "Toilet", "Sink", "Sauna Bench", "Fire Place", "Bathtub", "Chimney"]
     discrete_cmap()  # custom colormap
 
     fig, axes = plt.subplots(nrows=1, ncols=2, figsize=(30, 15))
@@ -634,26 +626,9 @@ def segmentation_plot(rooms_pred, icons_pred, rooms_label, icons_label):
     cbar.ax.set_yticklabels(room_classes)
     plt.show()
 
-    fig, axes = plt.subplots(nrows=1, ncols=2, figsize=(30, 15))
-    axes[0].set_title('Icon Ground Truth')
-    axes[0].imshow(icons_label, cmap='icons', vmin=0,
-                   vmax=len(icon_classes) - 1)
-
-    axes[1].set_title('Icon Prediction')
-    im = axes[1].imshow(icons_pred, cmap='icons', vmin=0,
-                        vmax=len(icon_classes) - 1)
-
-    cbar_ax = fig.add_axes([0.85, 0.15, 0.05, 0.7])
-    cbar = fig.colorbar(im, cax=cbar_ax, ticks=np.arange(11) + 0.5)
-
-    fig.subplots_adjust(right=0.8)
-    cbar.ax.set_yticklabels(icon_classes)
-    plt.show()
-
 
 def polygons_to_image(polygons, types, room_polygons, room_types, height, width):
     pol_room_seg = np.zeros((height, width))
-    pol_icon_seg = np.zeros((height, width))
 
     for i, pol in enumerate(room_polygons):
 
@@ -666,10 +641,8 @@ def polygons_to_image(polygons, types, room_polygons, room_types, height, width)
         jj, ii = draw.polygon(pol[:, 1], pol[:, 0])
         if types[i]['type'] == 'wall':
             pol_room_seg[jj, ii] = types[i]['class']
-        else:
-            pol_icon_seg[jj, ii] = types[i]['class']
 
-    return pol_room_seg, pol_icon_seg
+    return pol_room_seg
 
 
 def plot_room(r, name, n_classes=12):
@@ -678,16 +651,6 @@ def plot_room(r, name, n_classes=12):
     plt.axis('off')
     plt.tight_layout()
     plt.imshow(r, cmap='rooms', vmin=0, vmax=n_classes - 1)
-    plt.savefig(name + ".png", format="png")
-    plt.show()
-
-
-def plot_icon(i, name, n_classes=11):
-    discrete_cmap()  # custom colormap
-    plt.figure(figsize=(40, 30))
-    plt.axis('off')
-    plt.tight_layout()
-    plt.imshow(i, cmap='icons', vmin=0, vmax=n_classes - 1)
     plt.savefig(name + ".png", format="png")
     plt.show()
 

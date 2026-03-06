@@ -7,7 +7,7 @@ import numpy as np
 import math
 import torch
 from torch.nn.functional import sigmoid, softmax, interpolate
-from skimage import draw
+from skimage import draw, transform
 from floortrans import post_prosessing
 from floortrans.loaders.augmentations import RotateNTurns
 from floortrans.plotting import shp_mask
@@ -92,16 +92,12 @@ def up_sample_predictions(pred, size):
 
 def get_px_acc(pred, target, input_slice, sub=1):
     pred_arr = torch.split(pred, input_slice)
-    heatmap_pred, rooms_pred, icons_pred = pred_arr
+    heatmap_pred, rooms_pred = pred_arr
     rooms_pred = softmax(rooms_pred, 0).argmax(0)
     rooms_target = target[input_slice[0]].type(torch.cuda.LongTensor) - sub
     rooms_pos = torch.eq(rooms_pred, rooms_target).sum()
 
-    icons_target = target[input_slice[0]+1].type(torch.cuda.LongTensor) - sub
-    icons_pred = softmax(icons_pred, 0).argmax(0)
-    icons_pos = torch.eq(icons_pred, icons_target).sum()
-
-    return rooms_pos, icons_pos
+    return rooms_pos
 
 
 def pixel_accuracy(label, pred):
@@ -111,26 +107,21 @@ def pixel_accuracy(label, pred):
     return float(sum_correct) / float(total_px)
 
 
-def polygons_to_tensor(polygons_val, types_val, room_polygons_val, room_types_val, size, split=[12, 11]):
-    ten = np.zeros((sum(split), size[0], size[1]))
+def polygons_to_tensor(polygons_val, types_val, room_polygons_val, room_types_val, size, split=[12]):
+    """Room (wall) segmentation only: rasterize room polygons to a 12-channel tensor."""
+    ten = np.zeros((split[0], size[0], size[1]))
 
     for i, pol_type in enumerate(room_types_val):
         mask = shp_mask(room_polygons_val[i], np.arange(size[1]), np.arange(size[0]))
         ten[pol_type['class']][mask] = 1
 
-    for i, pol_type in enumerate(types_val):
-        if pol_type['type'] == 'icon':
-            d = split[0]
-        else:
-            d = 0
-        jj, ii = draw.polygon(polygons_val[i][:, 1], polygons_val[i][:, 0])
-        ten[pol_type['class'] + d][jj, ii] = 1
-
     return ten
 
 
-def get_evaluation_tensors(val, model, split, logger, rotate=True, n_classes=44):
-    images_val = val['image'].cuda()
+def get_evaluation_tensors(val, model, split, logger, rotate=True, n_classes=44, device=None):
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    images_val = val['image'].to(device)
     labels_val = val['label']
     height = labels_val.shape[2]
     width = labels_val.shape[3]
@@ -160,24 +151,22 @@ def get_evaluation_tensors(val, model, split, logger, rotate=True, n_classes=44)
     else:
         prediction = model(images_val)
 
-    heatmaps_val, rooms_val, icons_val = post_prosessing.split_validation(
+    heatmaps_val, rooms_val = post_prosessing.split_validation(
         labels_val, img_size, split)
-    heatmaps, rooms, icons = post_prosessing.split_prediction(
+    heatmaps, rooms = post_prosessing.split_prediction(
         prediction, img_size, split)
     
     rooms_seg = np.argmax(rooms, axis=0)
-    icons_seg = np.argmax(icons, axis=0)
-
     all_opening_types = [1, 2]  # Window, Door
     polygons, types, room_polygons, room_types = post_prosessing.get_polygons(
-        (heatmaps, rooms, icons), 0.4, all_opening_types)
+        (heatmaps, rooms), 0.4, all_opening_types)
     logger.info("Prediction post processing done")
 
     predicted_classes = polygons_to_tensor(
-        polygons, types, room_polygons, room_types, img_size)
+        polygons, types, room_polygons, room_types, img_size, split=[12])
     
-    pol_rooms = np.argmax(predicted_classes[:split[1]], axis=0)
-    pol_icons = np.argmax(predicted_classes[split[1]:], axis=0)
-    
-    
-    return labels_val[0, 21:].data.numpy(), np.concatenate(([rooms_seg], [icons_seg]), axis=0), np.concatenate(([pol_rooms], [pol_icons]), axis=0)
+    pol_rooms = np.argmax(predicted_classes, axis=0)
+
+    # Room (wall) segmentation only
+    room_gt = labels_val[0, 21].data.numpy()  # [H, W]
+    return (np.expand_dims(room_gt, 0), np.array([rooms_seg]), np.array([pol_rooms]))

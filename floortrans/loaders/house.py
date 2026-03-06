@@ -1,6 +1,6 @@
 import math
 import numpy as np
-from floortrans.loaders.svg_utils import PolygonWall, get_polygon, calc_distance, get_room_number, get_icon, get_icon_number, get_points, get_direction, get_gaussian2D
+from floortrans.loaders.svg_utils import PolygonWall, get_polygon, calc_distance, get_room_number, get_points, get_direction, get_gaussian2D
 from xml.dom import minidom
 from skimage.draw import polygon
 import cv2
@@ -201,161 +201,9 @@ room_name_map = {"Alcove": "Room",
                  "Railing": "Railing",
                  "Background": "Background"}  # Not in data. The default outside label
 
-all_icons = {"Empty": 0,
-             "Window": 1,
-             "Door": 2,
-             "BaseCabinet": 3,
-             "BaseCabinetRound": 4,
-             "BaseCabinetTriangle": 5,
-             "Bathtub": 6,
-             "BathtubRound": 7,
-             "Chimney": 8,
-             "Closet": 9,
-             "ClosetRound": 10,
-             "ClosetTriangle": 11,
-             "CoatCloset": 12,
-             "CoatRack": 13,
-             "CornerSink": 14,
-             "CounterTop": 15,
-             "DoubleSink": 16,
-             "DoubleSinkRight": 17,
-             "ElectricalAppliance": 18,
-             "Fireplace": 19,
-             "FireplaceCorner": 20,
-             "FireplaceRound": 21,
-             "GasStove": 22,
-             "Housing": 23,
-             "Jacuzzi": 24,
-             "PlaceForFireplace": 25,
-             "PlaceForFireplaceCorner": 26,
-             "PlaceForFireplaceRound": 27,
-             "RoundSink": 28,
-             "SaunaBenchHigh": 29,
-             "SaunaBenchLow": 30,
-             "SaunaBenchMid": 31,
-             "Shower": 32,
-             "ShowerCab": 33,
-             "ShowerScreen": 34,
-             "ShowerScreenRoundLeft": 35,
-             "ShowerScreenRoundRight": 36,
-             "SideSink": 37,
-             "Sink": 38,
-             "Toilet": 39,
-             "Urinal": 40,
-             "WallCabinet": 41,
-             "WaterTap": 42,
-             "WoodStove": 43,
-             "Misc": 44,
-             "SaunaBench": 45,
-             "SaunaStove": 46,
-             "WashingMachine": 47,
-             "IntegratedStove": 48,
-             "Dishwasher": 49,
-             "GeneralAppliance": 50,
-             "ShowerPlatform": 51}
-
-icons_selected = {"Window": 1,
-                  "Door": 2,
-                  "Closet": 3,
-                  "ClosetRound": 3,
-                  "ClosetTriangle": 3,
-                  "CoatCloset": 3,
-                  "CoatRack": 3,
-                  "CounterTop": 3,
-                  "Housing": 3,
-                  "ElectricalAppliance": 4,
-                  "WoodStove": 4,
-                  "GasStove": 4,
-                  "Toilet": 5,
-                  "Urinal": 5,
-                  "SideSink": 6,
-                  "Sink": 6,
-                  "RoundSink": 6,
-                  "CornerSink": 6,
-                  "DoubleSink": 6,
-                  "DoubleSinkRight": 6,
-                  "WaterTap": 6,
-                  "SaunaBenchHigh": 7,
-                  "SaunaBenchLow": 7,
-                  "SaunaBenchMid": 7,
-                  "SaunaBench": 7,
-                  "Fireplace": 8,
-                  "FireplaceCorner": 8,
-                  "FireplaceRound": 8,
-                  "PlaceForFireplace": 8,
-                  "PlaceForFireplaceCorner": 8,
-                  "PlaceForFireplaceRound": 8,
-                  "Bathtub": 9,
-                  "BathtubRound": 9,
-                  "Chimney": 10,
-                  "Misc": None,
-                  "BaseCabinetRound": None,
-                  "BaseCabinetTriangle": None,
-                  "BaseCabinet": None,
-                  "WallCabinet": None,
-                  "Shower": None,
-                  "ShowerCab": None,
-                  "ShowerPlatform": None,
-                  "ShowerScreen": None,
-                  "ShowerScreenRoundRight": None,
-                  "ShowerScreenRoundLeft": None,
-                  "Jacuzzi": None}
-
-icon_name_map = {"Window": "Window",
-                  "Door": "Door",
-                  "Closet": "Closet",
-                  "ClosetRound": "Closet",
-                  "ClosetTriangle": "Closet",
-                  "CoatCloset": "Closet",
-                  "CoatRack": "Closet",
-                  "CounterTop": "Closet",
-                  "Housing": "Closet",
-                  "ElectricalAppliance": "ElectricalAppliance",
-                  "WoodStove": "ElectricalAppliance",
-                  "GasStove": "ElectricalAppliance",
-                  "SaunaStove": "ElectricalAppliance",
-                  "Toilet": "Toilet",
-                  "Urinal": "Toilet",
-                  "SideSink": "Sink",
-                  "Sink": "Sink",
-                  "RoundSink": "Sink",
-                  "CornerSink": "Sink",
-                  "DoubleSink": "Sink",
-                  "DoubleSinkRight": "Sink",
-                  "WaterTap": "Sink",
-                  "SaunaBenchHigh": "SaunaBench",
-                  "SaunaBenchLow": "SaunaBench",
-                  "SaunaBenchMid": "SaunaBench",
-                  "SaunaBench": "SaunaBench",
-                  "Fireplace": "Fireplace",
-                  "FireplaceCorner": "Fireplace",
-                  "FireplaceRound": "Fireplace",
-                  "PlaceForFireplace": "Fireplace",
-                  "PlaceForFireplaceCorner": "Fireplace",
-                  "PlaceForFireplaceRound": "Fireplace",
-                  "Bathtub": "Bathtub",
-                  "BathtubRound": "Bathtub",
-                  "Chimney": "Chimney",
-                  "Misc": None,
-                  "BaseCabinetRound": None,
-                  "BaseCabinetTriangle": None,
-                  "BaseCabinet": None,
-                  "WallCabinet": None,
-                  "Shower": "None",
-                  "ShowerCab": "None",
-                  "ShowerPlatform": "None",
-                  "ShowerScreen": None,
-                  "ShowerScreenRoundRight": None,
-                  "ShowerScreenRoundLeft": None,
-                  "Jacuzzi": None,
-                  "WashingMachine": None,
-                  "IntegratedStove": "ElectricalAppliance",
-                  "Dishwasher": "ElectricalAppliance",
-                  "GeneralAppliance": "ElectricalAppliance"}
-
 
 class House:
-    def __init__(self, path, height, width, icon_list=icons_selected, room_list=rooms_selected):
+    def __init__(self, path, height, width, room_list=rooms_selected):
         self.height = height
         self.width = width
         shape = height, width
@@ -364,27 +212,19 @@ class House:
         self.walls.fill(0)
         self.wall_ids = np.empty((height, width), dtype=np.uint8)
         self.wall_ids.fill(0)
-        self.icons = np.zeros((height, width), dtype=np.uint8)
         # junction_id = 0
         wall_id = 1
         self.wall_ends = []
         self.wall_objs = []
-        self.icon_types = []
         self.room_types = []
-        self.icon_corners = {'upper_left': [],
-                             'upper_right': [],
-                             'lower_left': [],
-                             'lower_right': []}
         self.opening_corners = {'left': [],
                                 'right': [],
                                 'up': [],
                                 'down': []}
         self.representation = {'doors': [],
-                               'icons': [],
                                'labels': [],
                                'walls': []}
 
-        self.icon_areas = []
 
         for e in svg.getElementsByTagName('g'):
             try: 
@@ -452,8 +292,6 @@ class House:
                     door_rep = [[list(point_up), list(point_down)], ['door', 1, 1]]
                     self.representation['doors'].append(door_rep)
 
-                self.icons[cc, rr] = 1
-                self.icon_types.append(1)
 
             if e.getAttribute("id") == "Door":
                 # How to reperesent empty door space
@@ -494,40 +332,6 @@ class House:
 
                     door_rep = [[list(point_up), list(point_down)], ['door', 1, 1]]
                     self.representation['doors'].append(door_rep)
-
-                self.icons[cc, rr] = 2
-                self.icon_types.append(2)
-
-            if "FixedFurniture " in e.getAttribute("class"):
-                num = get_icon_number(e, icon_list)
-                if num is not None:
-                    rr, cc, X, Y = get_icon(e)
-                    # only four corner icons
-                    if len(X) == 4:
-                        locs = np.column_stack((X, Y))
-                        up_left_index = locs.sum(axis=1).argmin()
-                        self.icon_corners['upper_left'].append(locs[up_left_index])
-                        up_left = list(locs[up_left_index])
-                        locs = np.delete(locs, up_left_index, axis=0)
-                        down_right_index = locs.sum(axis=1).argmax()
-                        self.icon_corners['lower_right'].append(locs[down_right_index])
-                        down_right = list(locs[down_right_index])
-                        locs = np.delete(locs, down_right_index, axis=0)
-                        up_right_index = locs[:, 1].argmin()
-                        self.icon_corners['upper_right'].append(locs[up_right_index])
-                        locs = np.delete(locs, up_right_index, axis=0)
-                        self.icon_corners['lower_left'].append(locs[0])
-
-                        icon_name = e.getAttribute('class').replace('FixedFurniture ', '').split(' ')[0]
-                        icon_name = icon_name_map[icon_name]
-
-                        icon_rep = [[up_left, down_right], [icon_name, 1, 1]]
-                        self.representation['icons'].append(icon_rep)
-
-                        rr, cc = self._clip_outside(rr, cc)
-                        self.icon_areas.append(len(rr))
-                        self.icons[rr, cc] = num
-                        self.icon_types.append(num)
 
             if "Space " in e.getAttribute("class"):
                 num = get_room_number(e, room_list)
@@ -590,17 +394,14 @@ class House:
     def get_tensor(self):
         heatmaps = self.get_heatmaps()
         wall_t = np.expand_dims(self.walls, axis=0)
-        icon_t = np.expand_dims(self.icons, axis=0)
-        tensor = np.concatenate((heatmaps, wall_t, icon_t), axis=0)
+        tensor = np.concatenate((heatmaps, wall_t), axis=0)
 
         return tensor
 
     def get_segmentation_tensor(self):
         wall_t = np.expand_dims(self.walls, axis=0)
-        icon_t = np.expand_dims(self.icons, axis=0)
-        tensor = np.concatenate((wall_t, icon_t), axis=0)
 
-        return tensor
+        return wall_t
 
     def get_heatmap_dict(self):
         # init dict
@@ -642,30 +443,6 @@ class House:
                 heatmaps[channel] = heatmaps[channel] + [(x, y)]
         channel += 1
 
-        for i in self.icon_corners['upper_left']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel] = heatmaps[channel] + [(x, y)]
-        channel += 1
-        for i in self.icon_corners['upper_right']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel] = heatmaps[channel] + [(x, y)]
-        channel += 1
-        for i in self.icon_corners['lower_left']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel] = heatmaps[channel] + [(x, y)]
-        channel += 1
-        for i in self.icon_corners['lower_right']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel] = heatmaps[channel] + [(x, y)]
-
         return heatmaps
 
     def get_heatmaps(self):
@@ -703,30 +480,6 @@ class House:
             if y < self.height and x < self.width:
                 heatmaps[channel, y, x] = 1
         channel += 1
-
-        for i in self.icon_corners['upper_left']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel, y, x] = 1
-        channel += 1
-        for i in self.icon_corners['upper_right']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel, y, x] = 1
-        channel += 1
-        for i in self.icon_corners['lower_left']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel, y, x] = 1
-        channel += 1
-        for i in self.icon_corners['lower_right']:
-            y = int(i[1])
-            x = int(i[0])
-            if y < self.height and x < self.width:
-                heatmaps[channel, y, x] = 1
 
         kernel = get_gaussian2D(13)
         for i, h in enumerate(heatmaps):

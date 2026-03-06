@@ -10,32 +10,17 @@ def get_labels(path, height, width):
     svg = minidom.parse(path)
     walls = np.empty((height, width), dtype=np.uint8)
     walls.fill(len(rooms))
-    icons = np.zeros((height, width), dtype=np.uint8)
     for e in svg.getElementsByTagName('g'):
         if e.getAttribute("id") == "Wall":
             rr, cc = get_polygon(e)
             walls[rr, cc] = 0
-
-        if e.getAttribute("id") == "Window":
-            rr, cc = get_polygon(e)
-            icons[rr, cc] = 1
-
-        if e.getAttribute("id") == "Door":
-            # How to reperesent empty door space
-            rr, cc = get_polygon(e)
-            icons[rr, cc] = 2
-
-        if "FixedFurniture " in e.getAttribute("class"):
-            num = get_icon_number(e)
-            rr, cc = get_icon(e)
-            icons[rr, cc] = num
 
         if "Space " in e.getAttribute("class"):
             num = get_room_number(e)
             rr, cc = get_polygon(e)
             walls[rr, cc] = num
 
-    return walls, icons
+    return walls
 
 
 def get_room_number(e, rooms):
@@ -48,101 +33,10 @@ def get_room_number(e, rooms):
         return rooms['Undefined']
 
 
-def get_icon_number(e, icons):
-    name_list = e.getAttribute("class").split(" ")
-    icon_type = name_list[1]
-
-    try:
-        return icons[icon_type]
-    except KeyError:
-        warning("Icon type " + e.getAttribute("class") + " not defined.")
-        return icons['Misc']
-
-
-def get_icon(ee):
-    parent_transform = None
-    if ee.parentNode.getAttribute("class") == "FixedFurnitureSet":
-        parent_transform = ee.parentNode.getAttribute("transform")
-        strings = parent_transform.split(',')
-        a_p = float(strings[0][7:])
-        b_p = float(strings[1])
-        c_p = float(strings[2])
-        d_p = float(strings[3])
-        e_p = float(strings[-2])
-        f_p = float(strings[-1][:-1])
-        M_p = np.array([[a_p, c_p, e_p],
-                        [b_p, d_p, f_p],
-                        [0, 0, 1]])
-
-    transform = ee.getAttribute("transform")
-    strings = transform.split(',')
-    a = float(strings[0][7:])
-    b = float(strings[1])
-    c = float(strings[2])
-    d = float(strings[3])
-    e = float(strings[-2])
-    f = float(strings[-1][:-1])
-
-    M = np.array([[a, c, e],
-                  [b, d, f],
-                  [0, 0, 1]])
-
-    X = np.array([])
-    Y = np.array([])
-
-    try:
-        toilet = next(p for p in ee.childNodes if p.nodeName ==
-                      'g' and p.getAttribute("class") == "BoundaryPolygon")
-
-        for p in toilet.childNodes:
-            if p.nodeName == "polygon":
-                X, Y = get_icon_polygon(p)
-                break
-        else:
-            x_all, y_all = get_corners(toilet)
-            points = np.column_stack((x_all, y_all))
-
-            X, Y = get_max_corners(points)
-            # if p.nodeName == "path":
-                # X, Y = get_icon_path(p)
-
-    except StopIteration:
-        X, Y = make_boudary_polygon(ee)
-
-    if len(X) < 4:
-        return None, None, X, Y
-
-    if parent_transform is not None:
-        for i in range(len(X)):
-            v = np.matrix([[X[i]], [Y[i]], [1]])
-            vv = np.matmul(M, v)
-            new_x, new_y, _ = np.round(np.matmul(M_p, vv))
-            X[i] = new_x
-            Y[i] = new_y
-    else:
-        for i in range(len(X)):
-            v = np.matrix([[X[i]], [Y[i]], [1]])
-            vv = np.matmul(M, v)
-            new_x, new_y, _ = np.round(vv)
-            X[i] = new_x
-            Y[i] = new_y
-
-    rr, cc = polygon(Y, X)
-
-    return rr, cc, X, Y
-
 def get_corners(g):
     x_all, y_all = [], []
     for pol in g.childNodes:
-        if pol.nodeName == 'polygon':
-            x, y = get_icon_polygon(pol)
-            x_all = np.append(x_all, x)
-            y_all = np.append(y_all, y)
-        elif pol.nodeName == 'path':
-            x, y = get_icon_path(pol)
-            x_all = np.append(x_all, x)
-            y_all = np.append(y_all, y)
-        elif pol.nodeName == 'rect':
+        if pol.nodeName == 'rect':
             x = pol.getAttribute('x')
             if x == '':
                 x = 1.0
@@ -201,30 +95,6 @@ def make_boudary_polygon(pol):
 
     return X, Y
 
-
-def get_icon_path(pol):
-    path = pol.getAttribute("d")
-    try:
-        path_alt = parse_path(path)
-        minx, maxx, miny, maxy = path_alt.bbox()
-    except ValueError as e:
-        print("Error handled")
-        print(e)
-        return np.array([]), np.array([])
-
-    X = np.array([minx, maxx, maxx, minx])
-    Y = np.array([miny, miny, maxy, maxy])
-
-    if np.unique(X).size == 1 or np.unique(Y).size == 1:
-        return np.array([]), np.array([])
-
-    return X, Y
-
-
-def get_icon_polygon(pol):
-    points = pol.getAttribute("points").split(' ')
-
-    return get_XY(points)
 
 
 def get_XY(points):

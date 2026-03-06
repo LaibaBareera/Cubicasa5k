@@ -1,7 +1,9 @@
+venv311
 # Jupyter Notebook
 .ipynb_checkpoints
 
 __pycache__/
+floortrans/model_best_val_loss_var.pkl
 
 ### Vim ###
 # Swap
